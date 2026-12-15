@@ -91,7 +91,8 @@ function freshness(posted) {
   return days <= 3 ? 0.3 : days <= 7 ? 0.15 : days > 21 ? -0.2 : 0;
 }
 function priority(h, posted) {
-  const base = h.chance == null ? h.score : 0.6 * h.score + 0.4 * h.chance;
+  // No JD read = chance unknown: count it as a weak 2.5 so title-only rows never outrank JD-confirmed ones.
+  const base = 0.6 * h.score + 0.4 * (h.chance == null ? 2.5 : h.chance);
   return Math.max(0, Math.min(5, base + freshness(posted)));
 }
 function label(h) {
@@ -114,7 +115,7 @@ async function stampPipeline(hist) {
       if (!r) continue;
       const reason = r.reason || (r.verdict === 'FAIL' ? 'not a fit (title/location)' : r.verdict);
       const posted = (lines[i].match(/\| posted: (\d{4}-\d{2}-\d{2})/) || [])[1] || null;
-      const head = r.chance == null ? `fit ${r.score.toFixed(1)}` : `${label(r)} · fit ${r.score.toFixed(1)} · chance ${r.chance.toFixed(1)}`;
+      const head = r.chance == null ? `Title only · fit ${r.score.toFixed(1)}` : `${label(r)} · fit ${r.score.toFixed(1)} · chance ${r.chance.toFixed(1)}`;
       const stamp = ` | rank: ${priority(r, posted).toFixed(1)}/5 — ${head}: ${clean(reason).slice(0, 110)}`;
       const next = lines[i].replace(/ \| rank: .*$/, '') + stamp;
       if (next !== lines[i]) { lines[i] = next; n++; }
