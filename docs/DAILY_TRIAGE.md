@@ -12,7 +12,7 @@ from the reasons you give for skipping roles. It never applies, submits or sends
 | `scan.mjs` (core) | Finds postings on job boards and company ATS boards | none |
 | `feedback-learn.mjs` | Copies jobs you skipped in the UI into `data/feedback.md` with an empty `why:`; turns filled-in reasons and free notes into rules in `data/learned-rules.md` | one small call when there is feedback |
 | `daily-triage.mjs` | **Title stage** (batches of 40) for every new pending row, then **JD stage** (batches of 8) for anything scoring 3.0+: the JD is fetched with `fetch-jd.mjs` and cleaned with `posting-guard.mjs`, then scored for fit and chance | small per batch |
-| `scripts/daily-run.sh` | Runs the three in order once a day and sends a macOS notification | |
+| `scripts/daily-run.sh` | Runs the three in order once a day and sends a macOS notification. On Sundays it also previews new employer boards (`discover-new-companies.mjs` → `discover-ats.mjs`) into `data/discover-suggestions.json` | none for discovery |
 | `templates/launchd/io.career-ops.daily.plist.example` | macOS schedule (09:30, catches up after sleep) | |
 
 Every model call is `claude -p` with **all tools disabled** (`--tools "" --disallowedTools "*"`)
@@ -26,6 +26,7 @@ Posting text is passed as untrusted data. Failed calls (rate limits) are retried
   shows these scores.
 - `data/shortlist.md`: numbered, grouped into **Apply this week** (fit 4.0+, chance 3.5+),
   **Long shot** (strong fit, lower odds) and **Worth a look** (3.0+).
+  Chance also weighs pay against the brief's comp reference and repeated reposts (from `detect-reposts.mjs`).
   Priority = 0.6 × fit + 0.4 × chance, + 0.3 for postings under 3 days old, −0.2 past 21 days.
 - `data/triaged-urls.tsv`: one line per score (latest wins), so a row is scored once.
 

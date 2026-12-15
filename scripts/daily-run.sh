@@ -18,6 +18,12 @@ TODAY=$(date +%F)
   echo "$OUT"
   N=$(echo "$OUT" | sed -n 's/^::summary:: //p')
   echo $TODAY > $STAMP
+  # Sundays: employers that keep posting relevant roles on job boards but are not tracked yet.
+  # Preview only: review data/discover-suggestions.json, then add with discover-ats.mjs --write.
+  if [[ $(date +%u) == 7 ]]; then
+    node discover-new-companies.mjs --min-rows 2 --out data/discover-candidates.yml >/dev/null 2>&1 && \
+      node discover-ats.mjs --in data/discover-candidates.yml > data/discover-suggestions.json 2>/dev/null
+  fi
   MSG="${N:-0} new roles to apply to this week. See data/shortlist.md"
   case $(date +%u) in 1|4) MSG="$MSG. Evaluation day: ask your agent to 'evaluate the top 5'.";; esac
   WAIT=$(grep -c ' why: *$' "$DATA/feedback.md" 2>/dev/null)
