@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { ChevronDown, Coins, Settings, Sparkles, X } from "lucide-react";
+import { ArrowRight, ChevronDown, Coins, ExternalLink, Loader2, Settings, Sparkles, X } from "lucide-react";
 import { CompanyLogo } from "@/components/company-logo";
 import { CostBadge } from "@/components/cost/cost-badge";
 import { cn } from "@/lib/cn";
@@ -10,6 +10,8 @@ import { formatRunCostEstimate } from "@/lib/run-cost-estimate.mjs";
 import { EvaluationOptions } from "@/components/evaluation-options";
 
 export type ShortItem = { url: string; company: string; role: string };
+/** Local patch: per-item state so one shortlist job can be scored and opened on its own. */
+export type ShortItemState = { scoreable: boolean; jobId?: string; running?: boolean; score?: number | null };
 
 // The persistent shortlist tray — bottom-sheet on mobile (thumb-zone), floating card
 // on desktop. "Score shortlist" is the ONLY token spend in the whole inbox: cost is
@@ -25,6 +27,9 @@ export function ShortlistTray({
   onRemove,
   onClear,
   onScore,
+  itemState,
+  singleCostText,
+  onScoreOne,
 }: {
   items: ShortItem[];
   scoreCount: number;
@@ -36,8 +41,13 @@ export function ShortlistTray({
   onRemove: (url: string) => void;
   onClear: () => void;
   onScore: () => void;
+  itemState: (url: string) => ShortItemState;
+  /** estimate for scoring ONE posting with the current sections */
+  singleCostText: string;
+  onScoreOne: (url: string) => void;
 }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(true);
+  const [confirmOne, setConfirmOne] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
   if (items.length === 0) return null;
 
@@ -62,6 +72,19 @@ export function ShortlistTray({
                   <span className="min-w-0 flex-1 truncate text-sm">
                     <span className="font-medium">{it.company}</span> <span className="text-muted">· {it.role}</span>
                   </span>
+                  <a href={it.url} target="_blank" rel="noreferrer" title="Open the posting" aria-label={`Open the ${it.company} posting`} className="inline-flex items-center justify-center rounded-md p-1 text-faint hover:text-foreground max-sm:min-h-[44px] max-sm:min-w-[44px]">
+                    <ExternalLink className="size-3.5" />
+                  </a>
+                  <ItemAction
+                    state={itemState(it.url)}
+                    confirming={confirmOne === it.url}
+                    costText={singleCostText}
+                    hasCli={hasCli}
+                    company={it.company}
+                    onAsk={() => setConfirmOne(it.url)}
+                    onCancel={() => setConfirmOne(null)}
+                    onConfirm={() => { setConfirmOne(null); onScoreOne(it.url); }}
+                  />
                   <button
                     type="button"
                     onClick={() => onRemove(it.url)}
@@ -125,6 +148,63 @@ export function ShortlistTray({
         </div>
       </div>
     </div>
+  );
+}
+
+// One shortlist job: estimate → confirm → score just this one (then its live page opens).
+function ItemAction({
+  state,
+  confirming,
+  costText,
+  hasCli,
+  company,
+  onAsk,
+  onCancel,
+  onConfirm,
+}: {
+  state: ShortItemState;
+  confirming: boolean;
+  costText: string;
+  hasCli: boolean;
+  company: string;
+  onAsk: () => void;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  if (state.jobId && !state.scoreable) {
+    return (
+      <Link href={`/jobs/${state.jobId}`} className="inline-flex shrink-0 items-center gap-1 rounded-full border border-border px-2.5 py-1 text-xs font-medium text-brand-text hover:border-brand/50 max-sm:min-h-[44px]">
+        {state.running ? <Loader2 className="size-3.5 animate-spin" /> : null}
+        {state.running ? "Scoring…" : state.score != null ? `${state.score}/5 · Open` : "Open"}
+        <ArrowRight className="size-3.5" />
+      </Link>
+    );
+  }
+  if (!state.scoreable) return null;
+  if (!confirming) {
+    return (
+      <button type="button" onClick={onAsk} title={`Estimate: ${costText}`} aria-label={`Score ${company} only`} className="inline-flex shrink-0 items-center gap-1 rounded-full border border-brand/40 bg-brand-soft px-2.5 py-1 text-xs font-medium text-brand-text hover:border-brand max-sm:min-h-[44px]">
+        <Sparkles className="size-3.5" /> Score this
+        <span className="hidden font-normal text-muted sm:inline">· {costText}</span>
+      </button>
+    );
+  }
+  if (!hasCli) {
+    return (
+      <span className="flex shrink-0 items-center gap-2 text-xs">
+        <Link href="/config" className="font-medium text-brand-text">Set up AI</Link>
+        <button type="button" onClick={onCancel} className="text-faint hover:text-foreground">Cancel</button>
+      </span>
+    );
+  }
+  return (
+    <span className="flex shrink-0 items-center gap-2">
+      <span className="inline-flex items-center gap-1 text-[11px] text-muted"><Coins className="size-3.5 text-brand-text" /> {costText}</span>
+      <button type="button" onClick={onConfirm} className="rounded-full bg-brand px-3 py-1 text-xs font-medium text-brand-foreground hover:bg-brand-200 max-sm:min-h-[44px]">
+        Score now
+      </button>
+      <button type="button" onClick={onCancel} className="text-xs text-faint hover:text-foreground max-sm:min-h-[44px]">Cancel</button>
+    </span>
   );
 }
 

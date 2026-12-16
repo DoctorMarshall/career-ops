@@ -1,10 +1,10 @@
-import { careerOpsRoot, readApplications, readLinkedReport, readScanHistoryLines } from "@/lib/career-ops";
+import { careerOpsRoot, readApplications, readInbox, readLinkedReport, readScanHistoryLines } from "@/lib/career-ops";
 import { getNormalizeTextKey } from "@/lib/core/text-key";
 import { getAggregatorRule } from "@/lib/core/aggregator-id";
 import { evaluatedKeys, isEvaluated } from "@/lib/whats-new-suppression.mjs";
 import type { DiscoveredOffer } from "@/lib/explore";
 import { collectWhatsNew, resolveOfferLimit } from "@/lib/whats-new.mjs";
-import { rankOffers } from "@/lib/core/inbox-rank.mjs";
+import { parseRankStamp, rankOffers } from "@/lib/core/inbox-rank.mjs";
 import { loadFitTargets } from "@/lib/inbox-fit-profile.mjs";
 import { loadWorkplacePolicy } from "@/lib/core/workplace-policy.mjs";
 
@@ -80,7 +80,14 @@ export async function GET(req: Request) {
       toOffer,
       offerLimit: Number.POSITIVE_INFINITY,
     });
-    const offers = rankOffers(pool, loadFitTargets(), offerLimit);
+    // A triage stamp on the matching pipeline row ranks the offer and is shown as its score.
+    const stamps = new Map(readInbox().filter((j) => j.rankStamp).map((j) => [j.url, j.rankStamp as string]));
+    const offers = rankOffers(pool.map((o) => (stamps.has(o.url) ? { ...o, rankStamp: stamps.get(o.url) } : o)), loadFitTargets(), offerLimit)
+      .map((row) => {
+        const { rankStamp, ...o } = row as typeof row & { rankStamp?: unknown };
+        const rank = typeof rankStamp === "string" ? parseRankStamp(rankStamp) : null;
+        return rank ? { ...o, rank } : o;
+      });
     return Response.json({ offers, count });
   } catch (err) {
     return Response.json(

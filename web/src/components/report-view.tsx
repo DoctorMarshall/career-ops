@@ -35,6 +35,8 @@ import { cvDiskState } from "@/lib/cv-disk-state.mjs";
 import { reportSpendActions } from "@/lib/report-spend-actions.mjs";
 import { applyPostingUrl } from "@/lib/posting-url.mjs";
 import { PageFrame } from "@/components/page-frame";
+import { CvMatchNotes } from "@/components/cv-match-notes";
+import { RescoreButton } from "@/components/rescore-button";
 import { RoleChangeRadar } from "@/components/role-change-radar";
 import { ApplicationQuestions } from "@/components/answers/application-questions";
 
@@ -185,6 +187,7 @@ export function ReportView({
             const actions = (
               <div className="mt-4 flex flex-wrap items-center gap-2.5 print:hidden">
                 {app && <StatusSelect n={id} current={app.status} />}
+                {app && <RescoreButton n={id} url={url || applyUrl} company={companyName} role={app.role} />}
                 {spend.generateCv && (
                   <GeneratePdfButton n={id} company={app?.company || meta?.title || id} onDisk={disk.exists} />
                 )}
@@ -249,7 +252,11 @@ export function ReportView({
                     return (
                       <article key={i} className="report-prose mt-6">
                         <h2>{cleanHeading(s.heading)}</h2>
-                        <ReportMarkdown>{s.content}</ReportMarkdown>
+                        {app && /cv match/i.test(s.heading) ? (
+                          <CvMatchNotes content={s.content} id={id} company={companyName} role={app.role} score={score ?? null} />
+                        ) : (
+                          <ReportMarkdown>{s.content}</ReportMarkdown>
+                        )}
                       </article>
                     );
                   }
@@ -261,7 +268,11 @@ export function ReportView({
                         <ChevronDown className="ml-auto size-4 shrink-0 text-faint transition-transform group-open:rotate-180 print:hidden" />
                       </summary>
                       <div className="report-prose border-t border-border px-4 py-3">
-                        <ReportMarkdown>{s.content}</ReportMarkdown>
+                        {app && /cv match/i.test(s.heading) ? (
+                          <CvMatchNotes content={s.content} id={id} company={companyName} role={app.role} score={score ?? null} />
+                        ) : (
+                          <ReportMarkdown>{s.content}</ReportMarkdown>
+                        )}
                       </div>
                     </details>
                   );

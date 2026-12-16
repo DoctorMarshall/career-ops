@@ -2,7 +2,7 @@
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Undo2 } from "lucide-react";
+import { Undo2, X } from "lucide-react";
 import { evaluationNeedsReview } from "@/lib/job-gate.mjs";
 import { useJobs } from "@/components/jobs/job-store";
 import type { AwaitingAge, InboxJob } from "@/lib/career-ops";
@@ -10,14 +10,14 @@ import type { AtsSource } from "@/lib/explore";
 import { ATS_SOURCES } from "@/lib/explore";
 import { daysSince, seniorityFromTitle, sourceFromUrl, SENIORITY_ORDER, type Seniority } from "@/lib/inbox";
 import { LinkedInPaste } from "@/components/linkedin-paste";
-import { orderInbox } from "@/lib/core/inbox-rank.mjs";
+import { orderInbox, parseRankStamp } from "@/lib/core/inbox-rank.mjs";
 import { cursorAfterRemoval, inboxCommand, moveCursor, selectionWithout, typingFromTarget } from "@/lib/inbox-keys.mjs";
 import { canScoreInboxJob, inboxScoreTarget, skippableJobs } from "@/lib/inbox-score-target.mjs";
 import { FacetChips } from "./facet-chips";
 import { TriageRow, type RowScore } from "./triage-row";
 import { ShortlistTray, type ShortItem } from "./shortlist-tray";
 import { cn } from "@/lib/cn";
-import { estimateRunCost } from "@/lib/run-cost-estimate.mjs";
+import { estimateRunCost, formatRunCostEstimate } from "@/lib/run-cost-estimate.mjs";
 import { createInboxSkipActions, queueInboxSkip, reportSkipRejections, restoreSkippedUrls } from "@/lib/inbox-skip-client.mjs";
 import { useEvaluationOptions } from "@/components/evaluation-options";
 import { CONFIG_KEY, subscribeConfig } from "@/lib/config-events.mjs";
@@ -30,7 +30,18 @@ const BATCH = 20;
 function browserStorage(): Storage | null {
   try { return window.localStorage; } catch { return null; }
 }
-type UndoNotice = { label: string; fn: () => Promise<void>; busy?: boolean; error?: string };
+type UndoNotice = { label: string; fn: () => Promise<void>; busy?: boolean; error?: string; job?: { url: string; company: string; role: string } };
+
+// Local patch: the reason typed after a single Skip goes to data/feedback.md,
+// which data/feedback-learn.mjs turns into scoring rules (data/learned-rules.md).
+async function saveSkipReason(job: { url: string; company: string; role: string }, why: string) {
+  const res = await fetch("/api/inbox/skip-reason", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ ...job, why }),
+  });
+  if (!res.ok) throw new Error("Could not save the reason.");
+}
 
 // The inbox as a TRIAGE surface: Abundance → Triage → Shortlist → Opt-in Score.
 // Default is the best 20 fits (never the full wall). Newest is a view toggle; "Make default" saves the choice per browser.
@@ -69,6 +80,7 @@ export function InboxTriage({ inbox, ages = {} }: { inbox: InboxJob[]; ages?: Re
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
   const [cursor, setCursor] = useState(-1);
   const [undo, setUndo] = useState<UndoNotice | null>(null);
+  const [asking, setAsking] = useState<string | null>(null);
   const [writeError, setWriteError] = useState("");
   const [restoring, setRestoring] = useState(false);
   const [hasCli, setHasCli] = useState(false);
@@ -252,7 +264,8 @@ export function InboxTriage({ inbox, ages = {} }: { inbox: InboxJob[]; ages?: Re
     if (isShortlisted(job.url) || !canScoreInboxJob(scoreByUrl.get(job.url))) return;
     setShortlist((s) => [...s, { url: job.url, company: job.company, role: job.role }]);
   };
-  const skip = (job: InboxJob) => {
+  const skip = (job: InboxJob, why = "") => {
+    setAsking(null);
     setWriteError("");
     setSelected((current) => selectionWithout(current, job.url));
     setHidden((h) => (h.includes(job.url) ? h : [...h, job.url]));
@@ -262,14 +275,21 @@ export function InboxTriage({ inbox, ages = {} }: { inbox: InboxJob[]; ages?: Re
       setWriteError(`Could not skip ${job.company}. Please try Skip again.`);
     });
     const notice: UndoNotice = {
-      label: `Skipped ${job.company}`,
+      label: why ? `Skipped ${job.company} · reason saved, scoring will learn from it` : `Skipped ${job.company}`,
+      job: { url: job.url, company: job.company, role: job.role },
       fn: async () => {
         await actions.undo();
         setHidden((h) => h.filter((u) => u !== job.url));
+        // Undo also withdraws any reason already saved for this job.
+        await saveSkipReason({ url: job.url, company: job.company, role: job.role }, "").catch(() => {});
       },
     };
     setUndo(notice);
     void actions.skip();
+    if (why) {
+      void saveSkipReason(notice.job!, why).catch(() =>
+        setUndo((current) => current?.fn === notice.fn ? { ...current, label: `Skipped ${job.company}`, error: "The reason was not saved. Tell Claude in chat instead." } : current));
+    }
   };
   const restoreHidden = async () => {
     if (restoreRunning.current) return;
@@ -334,10 +354,10 @@ export function InboxTriage({ inbox, ages = {} }: { inbox: InboxJob[]; ages?: Re
   };
 
   const keyActions = useRef({
-    save, skip, skipSelected, selectedSize: selected.size, visible, cursor, capped, orderedLength: ordered.length, scoreByUrl,
+    save, skip, ask: (url: string) => setAsking(url), skipSelected, selectedSize: selected.size, visible, cursor, capped, orderedLength: ordered.length, scoreByUrl,
   });
   useLayoutEffect(() => {
-    keyActions.current = { save, skip, skipSelected, selectedSize: selected.size, visible, cursor, capped, orderedLength: ordered.length, scoreByUrl };
+    keyActions.current = { save, skip, ask: (url: string) => setAsking(url), skipSelected, selectedSize: selected.size, visible, cursor, capped, orderedLength: ordered.length, scoreByUrl };
   });
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -395,7 +415,7 @@ export function InboxTriage({ inbox, ages = {} }: { inbox: InboxJob[]; ages?: Re
         return;
       }
       if (command === "skip") {
-        current.skip(row.job);
+        current.ask(row.job.url);
         setCursor(cursorAfterRemoval(index, index));
       }
     };
@@ -409,6 +429,20 @@ export function InboxTriage({ inbox, ages = {} }: { inbox: InboxJob[]; ages?: Re
     if (scoreable.length === 0) return {};
     return estimateRunCost(jobs, "evaluate", scoreable.length, sections);
   }, [jobs, scoreable.length, sections]);
+
+  // Local patch: score ONE shortlist job and open its live page to work on it.
+  const singleEstimate = useMemo(() => estimateRunCost(jobs, "evaluate", 1, sections), [jobs, sections]);
+  const scoreOne = (url: string) => {
+    const it = shortlist.find((x) => x.url === url);
+    if (!it || !canScoreInboxJob(scoreByUrl.get(url))) return;
+    const id = startJob({ title: `Score · ${it.company}`, subtitle: it.role, kind: "evaluate", input: it.url, page: "/pipeline", evaluationSections: sections });
+    setShortlist((items) => items.filter((x) => x.url !== url));
+    if (id) router.push(`/jobs/${id}`);
+  };
+  const shortItemState = (url: string) => {
+    const sc = scoreByUrl.get(url);
+    return { scoreable: jobsReady && canScoreInboxJob(sc), jobId: sc?.jobId, running: sc?.running, score: sc?.score ?? null };
+  };
 
   const scoreShortlist = () => {
     if (scoreable.length === 0) return;
@@ -480,13 +514,17 @@ export function InboxTriage({ inbox, ages = {} }: { inbox: InboxJob[]; ages?: Re
               source={e.source}
               age={e.age}
               reason={e.fit?.reason ?? ""}
+              rank={e.job.rankStamp ? parseRankStamp(e.job.rankStamp) : null}
               scored={scoreByUrl.get(e.job.url)}
               postingAge={ages[e.job.url]}
               selected={selected.has(e.job.url)}
               shortlisted={isShortlisted(e.job.url)}
               onToggleSelect={() => toggleSelect(e.job.url)}
               onSave={() => save(e.job)}
-              onSkip={() => skip(e.job)}
+              onSkip={() => setAsking((a) => (a === e.job.url ? null : e.job.url))}
+              asking={asking === e.job.url}
+              onConfirmSkip={(why) => skip(e.job, why)}
+              onCancelSkip={() => setAsking(null)}
             />
           ))}
         </ul>
@@ -547,6 +585,11 @@ export function InboxTriage({ inbox, ages = {} }: { inbox: InboxJob[]; ages?: Re
             <button type="button" onClick={() => void handleUndo(undo)} disabled={undo.busy} aria-busy={Boolean(undo.busy)} className="inline-flex shrink-0 items-center gap-1 font-medium text-brand-text disabled:opacity-50 max-sm:min-h-[44px]">
               <Undo2 className="size-3.5" /> {undo.busy ? "Undoing…" : undo.error ? "Retry undo" : "Undo"}
             </button>
+            {undo.job && (
+              <button type="button" onClick={() => setUndo(null)} aria-label="Close" className="shrink-0 text-faint hover:text-foreground max-sm:min-h-[44px]">
+                <X className="size-3.5" />
+              </button>
+            )}
           </div>
         </div>
       )}
@@ -562,6 +605,9 @@ export function InboxTriage({ inbox, ages = {} }: { inbox: InboxJob[]; ages?: Re
         onRemove={(url) => setShortlist((s) => s.filter((x) => x.url !== url))}
         onClear={() => setShortlist([])}
         onScore={scoreShortlist}
+        itemState={shortItemState}
+        singleCostText={formatRunCostEstimate(singleEstimate, "estimate after your first run")}
+        onScoreOne={scoreOne}
       />
     </div>
   );

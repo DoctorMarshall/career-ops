@@ -10,6 +10,8 @@ import { evaluationGateForJob } from "@/lib/job-gate.mjs";
 import { postedAgo } from "@/lib/inbox";
 import { useJobs } from "@/components/jobs/job-store";
 import { useExplore } from "./explore-provider";
+import { RankBadge, StartupTag } from "@/components/rank-badge";
+import { isStartup, useTriageSignals } from "@/lib/use-rank-stamps";
 
 // Real company logo (favicon) via the localhost proxy, cached on disk FOREVER per
 // company — so once it resolves it's instant for this card AND every other card,
@@ -50,6 +52,9 @@ export function DiscoveryCard({
   const row = layout === "row";
   const { added, adding, addToPipeline } = useExplore();
   const { jobs, startJob } = useJobs();
+  const signals = useTriageSignals();
+  const rank = offer.rank ?? signals.ranks[offer.url] ?? null;
+  const startup = isStartup(signals, offer.company);
 
   // GLOBAL worker awareness: any worker acting on this URL drives the CTA, here
   // and on every other surface that renders this offer (the jobs store is global).
@@ -103,6 +108,8 @@ export function DiscoveryCard({
       </div>
 
       <div className={cn("flex flex-wrap items-center gap-1.5 text-[11px]", row && "shrink-0 basis-72")}>
+        {rank && <RankBadge rank={rank} />}
+        {startup && <StartupTag />}
         <span className="rounded border border-border px-1.5 py-0.5 font-medium text-muted">{ATS_LABEL[offer.ats as AtsSource] ?? EMPLOYER_LABEL[offer.ats as keyof typeof EMPLOYER_LABEL] ?? offer.ats}</span>
         {(fresh || employer) && <span className="text-faint">{fresh || "Posting date unknown"}</span>}
         {unverified && (
